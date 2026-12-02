@@ -55,16 +55,13 @@ def extract_sanctioned_amount(text):
 
     return None
 def extract_expenditure_amount(text):
-
     match = re.search(
-        r"(?:Expenditure Amount|Bill Amount|Reported Expenditure)\s*:\s*(.+)",
+        r"(?:Expenditure Amount|Bill Amount|Reported Expenditure|Total Expenditure)\s*:\s*(.+)",
         text,
         re.IGNORECASE
     )
-
     if match:
         return match.group(1).strip()
-
     return None
 def extract_sanction_date(text):
 
@@ -187,27 +184,52 @@ def process_extracted_text(text):
         "raw_fields": extracted_data,
         "normalized_fields": normalized_data
     }
-def process_document(pdf_path):
+def identify_document_type(pdf_path):
+    filename = str(pdf_path).lower()
 
+    for document_type in [
+        "sanction_order",
+        "expenditure_statement",
+        "completion_report",
+        "bill"
+    ]:
+        if document_type in filename:
+            return document_type
+
+    return None
+def process_document(pdf_path):
     pdf_result = process_pdf(pdf_path)
 
-    document_results = []
+    document_type = identify_document_type(pdf_path)
+
+    fields = []
+    project_id = None
 
     for page in pdf_result["pages"]:
+        extracted = process_extracted_text(page["text"])
 
-        text = page["text"]
+        for field, raw_value in extracted["raw_fields"].items():
 
-        extracted = process_extracted_text(text)
+            if raw_value is None:
+                continue
 
-        document_results.append({
-            "page": page["page"],
-            "method": page["method"],
-            "raw_fields": extracted["raw_fields"],
-            "normalized_fields": extracted["normalized_fields"]
-        })
+            normalized_value = extracted["normalized_fields"][field]
+
+            fields.append({
+                "field": field,
+                "raw_value": raw_value,
+                "normalized_value": normalized_value,
+                "page": page["page"],
+                "confidence": page["confidence"],
+                "method": page["method"]
+            })
+
+            if field == "project_id":
+                project_id = normalized_value
 
     return {
+        "project_id": project_id,
+        "document_type": document_type,
         "source_file": str(pdf_path),
-        "pdf_type": pdf_result["pdf_type"],
-        "pages": document_results
+        "fields": fields
     }

@@ -65,8 +65,8 @@ def extract_text_using_ocr(pdf_path):
     document.close()
 
     return extracted_pages
-def process_pdf(pdf_path):
 
+def process_pdf(pdf_path):
     document = pymupdf.open(pdf_path)
 
     extracted_pages = []
@@ -77,12 +77,13 @@ def process_pdf(pdf_path):
         text = page.get_text()
 
         if text.strip():
-
+            # Digital PDF extraction
             method = "pdf_text"
             page_type = "digital"
+            confidence = None
 
         else:
-
+            # Render scanned PDF page as image
             pix = page.get_pixmap(dpi=300, alpha=False)
 
             image = Image.frombytes(
@@ -91,7 +92,27 @@ def process_pdf(pdf_path):
                 pix.samples
             )
 
+            # Extract OCR data with confidence scores
+            ocr_data = pytesseract.image_to_data(
+                image,
+                output_type=pytesseract.Output.DICT
+            )
+
+            # Extract text
             text = pytesseract.image_to_string(image)
+
+            # Collect valid confidence scores
+            confidences = [
+                float(conf)
+                for conf in ocr_data["conf"]
+                if conf != "-1" and float(conf) >= 0
+            ]
+
+            # Calculate average page confidence
+            confidence = (
+                sum(confidences) / len(confidences)
+                if confidences else None
+            )
 
             method = "ocr"
             page_type = "scanned"
@@ -101,7 +122,8 @@ def process_pdf(pdf_path):
         extracted_pages.append({
             "page": page_number,
             "text": text,
-            "method": method
+            "method": method,
+            "confidence": confidence
         })
 
     document.close()
