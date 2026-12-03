@@ -1,4 +1,3 @@
-
 from modules.normalization import (
     normalize_amount,
     normalize_date,
@@ -77,15 +76,23 @@ def extract_fields(document):
     return result
 
 
-def make_source(source_file, value, normalized_value=None, page=None):
+def make_source(source_file, value, normalized_value=None, page=None,
+                confidence=None):
     """Create a consistent source entry for a finding."""
 
-    return {
+    source = {
         "source_file": source_file,
         "value": value,
         "normalized_value": normalized_value,
         "page": page,
     }
+
+    # Extraction confidence is only present for documents that were read
+    # by the extraction module (the CSV has none).
+    if confidence is not None:
+        source["confidence"] = confidence
+
+    return source
 
 
 def create_finding(
@@ -163,6 +170,7 @@ def verify_project(project_record, extracted_documents):
                 raw_id,
                 normalized_id,
                 project_field.get("page"),
+                project_field.get("confidence"),
             ),
         ]
 
@@ -233,6 +241,7 @@ def verify_project(project_record, extracted_documents):
                     raw_value,
                     normalized_value,
                     item.get("page"),
+                    item.get("confidence"),
                 ))
 
         comparable_values = [
@@ -314,7 +323,8 @@ def verify_project(project_record, extracted_documents):
                 findings.append(create_finding(
                     field,
                     [make_source(
-                        source_file, raw_value, page=item.get("page")
+                        source_file, raw_value, page=item.get("page"),
+                        confidence=item.get("confidence"),
                     )],
                     "date_validity",
                     "unable",
@@ -328,6 +338,7 @@ def verify_project(project_record, extracted_documents):
                     "source_file": source_file,
                     "raw_value": raw_value,
                     "page": item.get("page"),
+                    "confidence": item.get("confidence"),
                 }
 
     # Compare dates with their corresponding CSV fields.
@@ -345,6 +356,7 @@ def verify_project(project_record, extracted_documents):
                 document_date["raw_value"],
                 document_date["value"],
                 document_date["page"],
+                document_date["confidence"],
             ),
         ]
 

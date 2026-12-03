@@ -33,13 +33,36 @@ CONFLICT_REQUESTS = {
 }
 
 
-def _has_low_ocr(sources):
-    """True if any source has an extraction confidence below the threshold."""
+def _confidence(source):
+    """Extraction confidence of one source (None = no score, e.g. the CSV)."""
+    return source.get("confidence", source.get("ocr_confidence"))
+
+
+def _is_unreliable(source):
+    """True if this one source was extracted with too little confidence."""
+    confidence = _confidence(source)
+    return confidence is not None and confidence < OCR_CONFIDENCE_THRESHOLD
+
+
+def _unreliable_files(sources):
+    """Names of the documents whose extraction can't be trusted."""
+    names = []
     for source in sources:
-        confidence = source.get("confidence", source.get("ocr_confidence"))
-        if confidence is not None and confidence < OCR_CONFIDENCE_THRESHOLD:
-            return True
-    return False
+        if _is_unreliable(source):
+            name = source.get("source_file", "unknown document")
+            if name not in names:
+                names.append(name)
+    return names
+
+
+def _values_disagree(sources):
+    """True if the readable sources hold different normalized values."""
+    values = [
+        s.get("normalized_value")
+        for s in sources
+        if s.get("normalized_value") is not None
+    ]
+    return any(value != values[0] for value in values[1:])
 
 
 def _has_unparseable_value(sources):
@@ -60,8 +83,15 @@ def assess_finding(finding):
     sources = finding.get("sources", [])
     result = finding.get("result")
 
-    # Unreliable text comes first: we can't trust anything read from it
-    if _has_low_ocr(sources):
+    unreliable = [s for s in sources if _is_unreliable(s)]
+    readable = [s for s in sources if not _is_unreliable(s)]
+
+    if unreliable:
+        # Sources we can read may still disagree with each other.
+        # That conflict is real, so it is not hidden by the poor scan.
+        if result == "conflict" and _values_disagree(readable):
+            return STATUS_CONFLICTING
+        # Otherwise one document can't be trusted, so we abstain.
         return STATUS_UNREADABLE
 
     if result == "conflict":
@@ -91,7 +121,6 @@ def _source_name(finding):
 def suggest_evidence(finding, status):
     """Say what the reviewer should ask for. Empty text if nothing is needed."""
     field = finding.get("field", "this field")
-    source_name = _source_name(finding)
 
     if status == STATUS_SUPPORTED:
         return ""
@@ -108,14 +137,19 @@ def suggest_evidence(finding, status):
         return text
 
     if status == STATUS_UNREADABLE:
+        files = _unreliable_files(finding.get("sources", []))
+        names = ", ".join(files) if files else _source_name(finding)
         return (
-            f"Request a clearer or digital copy of {source_name}, "
+            f"Request a clearer or digital copy of {names}, "
             f"so {field} can be read reliably"
         )
 
     # Insufficient Evidence
     if finding.get("check_type") == "missing_field":
-        return f"Request a copy of {source_name} that clearly shows {field}"
+        return (
+            f"Request a copy of {_source_name(finding)} "
+            f"that clearly shows {field}"
+        )
 
     return (
         f"Request supporting document(s) that state {field}, "
@@ -132,6 +166,7 @@ def assess_project(verification_result):
         status = assess_finding(finding)
         item["reliability_status"] = status
         item["suggested_evidence"] = suggest_evidence(finding, status)
+        item["unreliable_sources"] = _unreliable_files(finding.get("sources", []))
         assessed.append(item)
 
     counts = {status: 0 for status in STATUS_PRIORITY}
