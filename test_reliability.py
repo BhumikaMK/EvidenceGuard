@@ -2,6 +2,7 @@ import unittest
 
 from modules.reliability import assess_finding, assess_project, suggest_evidence
 
+
 class TestReliability(unittest.TestCase):
 
     def test_supported(self):
@@ -73,6 +74,7 @@ class TestReliability(unittest.TestCase):
         report = assess_project(verification_result)
         self.assertEqual(report["overall_status"], "Conflicting")
         self.assertEqual(report["status_counts"]["Insufficient Evidence"], 1)
+
     def test_suggestion_for_conflict(self):
         finding = {
             "field": "expenditure_amount",
@@ -88,6 +90,99 @@ class TestReliability(unittest.TestCase):
     def test_no_suggestion_when_supported(self):
         finding = {"field": "project_id", "result": "pass", "sources": []}
         self.assertEqual(suggest_evidence(finding, "Supported"), "")
+
+    # ---- new: per-document confidence and several documents per field ----
+
+    def test_shared_format_confidence_key(self):
+        finding = {
+            "field": "expenditure_amount",
+            "check_type": "cross_document",
+            "result": "pass",
+            "sources": [
+                {"source_file": "bill.pdf", "value": 750000,
+                 "normalized_value": 750000, "confidence": 45.5},
+            ],
+        }
+        self.assertEqual(assess_finding(finding), "Unreadable")
+
+    def test_conflict_between_readable_sources_is_kept(self):
+        # CSV and expenditure statement disagree; the bill is a poor scan.
+        # The real conflict must not be hidden by the poor scan.
+        finding = {
+            "field": "expenditure_amount",
+            "check_type": "cross_document",
+            "result": "conflict",
+            "sources": [
+                {"source_file": "project_records.csv", "value": 1100000,
+                 "normalized_value": 1100000},
+                {"source_file": "expenditure_statement.pdf", "value": "Rs. 11,50,000",
+                 "normalized_value": 1150000, "confidence": 95},
+                {"source_file": "bill.pdf", "value": "Rs. 11,50,000",
+                 "normalized_value": 1150000, "confidence": 40},
+            ],
+        }
+        self.assertEqual(assess_finding(finding), "Conflicting")
+
+    def test_poor_scan_makes_finding_unreadable_when_others_agree(self):
+        # The readable sources agree, but the bill can't be trusted,
+        # so the module abstains instead of calling it Supported.
+        finding = {
+            "field": "expenditure_amount",
+            "check_type": "cross_document",
+            "result": "conflict",
+            "sources": [
+                {"source_file": "project_records.csv", "value": 1100000,
+                 "normalized_value": 1100000},
+                {"source_file": "expenditure_statement.pdf", "value": "Rs. 11,00,000",
+                 "normalized_value": 1100000, "confidence": 95},
+                {"source_file": "bill.pdf", "value": "Rs. 11,50,000",
+                 "normalized_value": 1150000, "confidence": 40},
+            ],
+        }
+        self.assertEqual(assess_finding(finding), "Unreadable")
+
+    def test_unreadable_suggestion_names_the_file(self):
+        finding = {
+            "field": "expenditure_amount",
+            "check_type": "cross_document",
+            "result": "pass",
+            "sources": [
+                {"source_file": "project_records.csv", "value": 1100000,
+                 "normalized_value": 1100000},
+                {"source_file": "bill.pdf", "value": 1100000,
+                 "normalized_value": 1100000, "confidence": 30},
+            ],
+        }
+        text = suggest_evidence(finding, "Unreadable")
+        self.assertIn("bill.pdf", text)
+        self.assertNotIn("project_records.csv", text)
+
+    def test_project_report_lists_unreliable_sources(self):
+        verification_result = {
+            "project_id": "MPL001",
+            "findings": [
+                {"field": "expenditure_amount", "check_type": "cross_document",
+                 "result": "pass",
+                 "sources": [
+                     {"source_file": "bill.pdf", "value": 750000,
+                      "normalized_value": 750000, "confidence": 30}]},
+            ],
+        }
+        report = assess_project(verification_result)
+        self.assertEqual(report["overall_status"], "Unreadable")
+        self.assertEqual(report["findings"][0]["unreliable_sources"], ["bill.pdf"])
+
+    def test_threshold_is_exclusive(self):
+        finding = {
+            "field": "expenditure_amount",
+            "check_type": "cross_document",
+            "result": "pass",
+            "sources": [
+                {"source_file": "bill.pdf", "value": 750000,
+                 "normalized_value": 750000, "confidence": 60},
+            ],
+        }
+        self.assertEqual(assess_finding(finding), "Supported")
 
 
 if __name__ == "__main__":
